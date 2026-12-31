@@ -1,0 +1,46 @@
+[build-system]
+requires = ["hatchling>=1.33"]
+build-backend = "hatchling.build"
+
+[project]
+name = "tradeguard"
+version = "0.1.0"
+description = "Captures a live trade feed exactly once and reconciles it with the exchange's daily files"
+requires-python = ">=3.11"
+dependencies = ["aiokafka==0.15.0"]
+
+[project.optional-dependencies]
+dev = [
+    "mypy==2.5.0",
+    "pytest==9.2.0",
+    "pytest-asyncio==1.5.0",
+    "ruff==0.17.8",
+]
+
+[project.scripts]
+tradeguard = "tradeguard.cli:main"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/tradeguard"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py311"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP", "ASYNC"]
+
+[tool.mypy]
+strict = true
+files = ["src", "tests"]
+
+[[tool.mypy.overrides]]
+module = "aiokafka.*"
+ignore_missing_imports = true
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+addopts = "--strict-markers"
+markers = ["integration: needs the Docker services from docker-compose.yml"]
