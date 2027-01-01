@@ -15,6 +15,7 @@ from tradeguard.producer.feed import WS_BASE_URL
 from tradeguard.producer.publisher import Publisher
 from tradeguard.producer.rest import REST_BASE_URL, RestApi
 from tradeguard.producer.state import StateWriter, read_start_positions
+from tradeguard.topics import DLQ_TOPIC, RAW_TOPIC
 
 log = logging.getLogger(__name__)
 
@@ -30,8 +31,8 @@ class Endpoints:
 
     ws_base_url: str = WS_BASE_URL
     rest_base_url: str = REST_BASE_URL
-    raw_topic: str = "trades.raw"
-    dlq_topic: str = "trades.dlq"
+    raw_topic: str = RAW_TOPIC
+    dlq_topic: str = DLQ_TOPIC
 
 
 async def run(

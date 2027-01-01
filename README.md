@@ -16,16 +16,24 @@ python -m venv .venv
 pip install -e ".[dev]"
 Copy-Item .env.example .env   # then set the password in both places
 
-docker compose --profile core up -d --build
+docker compose --profile core --profile stream up -d --build
 ```
 
-This starts Kafka and PostgreSQL, creates the topics and tables, and begins capturing live trades.
+This starts Kafka and PostgreSQL, creates the topics and tables, captures live trades, and
+stores them in the Delta ledger with Spark. The first build downloads Spark, so it takes
+several minutes. Spark is limited to 3 GB of memory.
 
 ## See it working
 
 ```powershell
 docker compose logs -f producer   # a running count every 30 seconds
 docker compose exec kafka /opt/kafka/bin/kafka-console-consumer.sh --bootstrap-server localhost:9092 --topic trades.raw --max-messages 5
+```
+
+To count the trades in the ledger, and any duplicate or missing ones:
+
+```powershell
+docker compose --profile core --profile stream run --rm --no-deps stream check
 ```
 
 Trades missed while the producer is down or disconnected are fetched again over REST.
@@ -43,5 +51,12 @@ pytest -m "not integration"   # no services needed
 pytest -m integration         # needs the services above
 ```
 
-Stop the services with `docker compose --profile core down`. Data stays in Docker
+Spark needs Java, so its tests run in a container and `pytest` skips them elsewhere:
+
+```powershell
+docker compose --profile test build stream-test
+docker compose --profile test run --rm stream-test
+```
+
+Stop the services with `docker compose --profile core --profile stream down`. Data stays in Docker
 volumes; adding `-v` deletes it.

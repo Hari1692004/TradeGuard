@@ -107,13 +107,14 @@ USING batch b
 ON  t.trade_date = b.trade_date
 AND t.symbol = b.symbol
 AND t.agg_id = b.agg_id
+AND t.agg_id BETWEEN <lowest ID in batch> AND <highest ID in batch>
 WHEN NOT MATCHED THEN INSERT *
 ```
 
-`trade_date` is in the condition so Delta can skip other days.
+`trade_date` is in the condition so Delta can skip other days. The ID range lets it skip older files within the day, so merges don't slow down as the day's data grows.
 
 ### 4.3 Nothing disappears quietly
-For every batch: `read = inserted + duplicate + rejected`. If this doesn't hold, the batch fails. Rejected messages go to `trades.dlq` with a reason.
+For every batch: `read = inserted + duplicate + rejected`. `inserted` comes from Delta's own merge result and `duplicate` from a separate count, so the check is a real one. If it doesn't hold, the batch fails. Rejected messages go to `trades.dlq` with a reason.
 
 The producer applies the same rules first. An event it can't turn into a valid trade goes to `trades.dlq` unchanged, with the reason in a `reason` header.
 
@@ -121,12 +122,12 @@ The producer applies the same rules first. An event it can't turn into a valid t
 | Failure | What happens | Why it is safe |
 |---|---|---|
 | Spark dies before the merge | The batch reruns from its checkpoint | Nothing was written |
-| Spark dies after the merge, before the checkpoint | The batch reruns | MERGE inserts nothing new |
+| Spark dies after the merge, before the checkpoint | The batch reruns | MERGE inserts nothing new. A rejected message may reach `trades.dlq` twice |
 | Producer dies | Trades are missed for a while | Gap fill starts from the saved ID |
 | WebSocket drops | Same as above | Same as above |
 | Kafka restarts | The producer retries and Spark waits | Data is on a Docker volume |
 | REST is unavailable | The gap stays `open` | The saved ID doesn't move past it |
-| PostgreSQL is down | The saved ID goes stale | Resending is harmless |
+| PostgreSQL is down | The saved ID goes stale. Spark retries for about 30 seconds, then restarts | Resending and rerunning are harmless |
 
 ## 5. Data model
 
@@ -170,14 +171,14 @@ One row per aggregate trade. Partitioned by `trade_date` (UTC).
 | is_buyer_maker | BOOLEAN | |
 | source | STRING | Shows which rows were repaired |
 | received_at | TIMESTAMP | Set by the producer |
-| batch_id | BIGINT | Links to `batches` |
+| run_id, batch_id | STRING, BIGINT | Link to `batches` |
 
 ### PostgreSQL tables
 | Table | One row is | Main columns |
 |---|---|---|
 | producer_state | a symbol | last_contiguous_id, updated_at |
 | gaps | a missing ID range | symbol, from_id, to_id, reason (`startup`, `disconnect`, `skipped`), status, detected_at, repaired_at |
-| batches | a Spark batch | run_id, batch_id, read, inserted, duplicate, rejected, committed_at |
+| batches | one attempt at a Spark batch | run_id (new at each start), batch_id, read, inserted, duplicate, rejected, committed_at |
 | recon_daily | a symbol and day | official, matched, missing, extra, mismatched, match_rate_pct, full_day |
 | recon_exceptions | a trade that didn't match | symbol, trade_date, agg_id, type, details |
 
@@ -185,6 +186,7 @@ One row per aggregate trade. Partitioned by `trade_date` (UTC).
 | Reason | Rule |
 |---|---|
 | invalid_json | Must parse |
+| unsupported_version | schema_version is 1 |
 | missing_field | Every required field is present, with the right type |
 | invalid_price / invalid_quantity | Greater than zero, and fits DECIMAL(20,8) |
 | invalid_id_range | first_trade_id is not above last_trade_id |
@@ -298,7 +300,7 @@ TradeGuard/
 | `tradeguard produce` | Start live capture |
 | `tradeguard stream` | Start the Spark job |
 | `tradeguard reconcile --date 2027-01-02` | Compare one day |
-| `tradeguard check` | Count missing and duplicate IDs |
+| `tradeguard check` | Count missing and duplicate IDs in the ledger |
 | `tradeguard replay --date 2027-01-02 --rate 2000` | Replay a file for load tests |
 
 ### Settings

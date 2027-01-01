@@ -1,8 +1,11 @@
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
+from uuid import uuid4
 
 import psycopg
 import pytest
 
+from tradeguard.storage.batches import BatchResult, save_batch
 from tradeguard.storage.migrate import migrate
 from tradeguard.storage.postgres import connect
 from tradeguard.storage.producer_state import (
@@ -57,3 +60,14 @@ def test_gaps_behind_the_saved_position_are_closed_at_startup(dsn: str) -> None:
         save(conn, events, {"BTCUSDT": 20})
         close_passed_gaps(conn)
         assert statuses(conn) == [(5, "repaired"), (50, "open")]
+
+
+def test_batch_is_recorded_once_and_must_balance(dsn: str) -> None:
+    result = BatchResult(str(uuid4()), 1, 10, 7, 2, 1, NOW)
+    with connect(dsn) as conn:
+        for _ in range(2):
+            save_batch(conn, result)
+        rows = conn.execute("SELECT read, inserted, duplicate, rejected FROM batches").fetchall()
+        assert rows == [(10, 7, 2, 1)]
+        with pytest.raises(psycopg.errors.CheckViolation):
+            save_batch(conn, replace(result, batch_id=2, read=11))

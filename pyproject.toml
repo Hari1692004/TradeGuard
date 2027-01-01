@@ -15,6 +15,8 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
+# Only the stream image needs Spark, which also needs Java.
+stream = ["delta-spark==4.5.0", "pyspark==4.2.1"]
 dev = [
     "mypy==2.5.0",
     "pytest==9.2.0",
@@ -40,7 +42,8 @@ strict = true
 files = ["src", "tests"]
 
 [[tool.mypy.overrides]]
-module = "aiokafka.*"
+module = ["aiokafka.*", "delta.*", "pyspark.*"]
+follow_imports = "skip"
 ignore_missing_imports = true
 
 [tool.pytest.ini_options]

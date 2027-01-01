@@ -55,3 +55,19 @@ jobs:
       - name: Show service logs
         if: failure()
         run: docker compose --profile core logs
+
+  spark:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      POSTGRES_PASSWORD: ci-only
+    steps:
+      - uses: actions/checkout@v7
+      - name: Build the stream images
+        run: docker compose --profile stream --profile core --profile test build stream stream-test
+      - name: Start Kafka and PostgreSQL
+        run: docker compose --profile core up -d --wait kafka postgres
+      - run: docker compose --profile test run --rm stream-test
+      - name: Show service logs
+        if: failure()
+        run: docker compose --profile core logs
