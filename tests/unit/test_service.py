@@ -6,6 +6,8 @@ from websockets.asyncio.server import ServerConnection, serve
 
 from tradeguard.config import Settings
 from tradeguard.producer import service
+from tradeguard.producer.service import Endpoints
+from tradeguard.producer.state import StateWriter
 
 EVENT = '{"s":"BTCUSDT","a":1,"p":"1.0","q":"1.0","f":1,"l":1,"T":1798743734628,"m":false}'
 
@@ -28,6 +30,8 @@ class BrokenKafka:
 
 async def test_capture_stops_when_kafka_gives_up(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(service, "AIOKafkaProducer", BrokenKafka)
+    monkeypatch.setattr(service, "read_start_positions", lambda *_: {})
+    monkeypatch.setattr(StateWriter, "_write", lambda *_: None)
 
     async def exchange(connection: ServerConnection) -> None:
         await connection.send(EVENT)
@@ -38,5 +42,7 @@ async def test_capture_stops_when_kafka_gives_up(monkeypatch: pytest.MonkeyPatch
         with pytest.raises(ConnectionError, match="broker gone"):
             async with asyncio.timeout(5):
                 await service.run(
-                    Settings.from_env({"POSTGRES_DSN": "unused"}), asyncio.Event(), ws_base_url=url
+                    Settings.from_env({"POSTGRES_DSN": "unused"}),
+                    asyncio.Event(),
+                    Endpoints(ws_base_url=url),
                 )

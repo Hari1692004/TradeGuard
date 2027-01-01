@@ -1,91 +1,91 @@
-"""The whole producer: a fake exchange feed in, messages in the real Kafka out."""
+"""The whole producer: a fake exchange in, real Kafka and PostgreSQL out."""
 
 import asyncio
 import json
-import os
-import uuid
+from collections import Counter
 
+import psycopg
 import pytest
 from aiokafka import AIOKafkaConsumer, ConsumerRecord
-from aiokafka.admin import AIOKafkaAdminClient, NewTopic
-from websockets.asyncio.server import ServerConnection, serve
 
+from tests.integration.conftest import BOOTSTRAP
+from tests.integration.fake_exchange import FakeExchange
 from tradeguard.config import Settings
-from tradeguard.producer.service import run
+from tradeguard.producer.publisher import Publisher
+from tradeguard.producer.service import Endpoints, run
 
 pytestmark = pytest.mark.integration
 
-BOOTSTRAP = os.environ.get("KAFKA_TEST_BOOTSTRAP", "127.0.0.1:29092")
-BAD_EVENT = '{"error": "not a trade"}'
+Topics = tuple[str, str]
 
 
-def event(agg_id: int) -> str:
-    return json.dumps(
-        {
-            "s": "BTCUSDT",
-            "a": agg_id,
-            "p": "49179.93000000",
-            "q": "0.00014000",
-            "f": agg_id,
-            "l": agg_id,
-            "T": 1798743734628,
-            "m": False,
-        }
-    )
-
-
-async def read_all(topic: str, count: int) -> list[ConsumerRecord]:
+async def read_all(topic: str) -> list[ConsumerRecord]:
+    """Everything in a topic up to now."""
     async with AIOKafkaConsumer(
         topic, bootstrap_servers=BOOTSTRAP, auto_offset_reset="earliest"
     ) as consumer:
+        ends = await consumer.end_offsets(consumer.assignment())
         async with asyncio.timeout(20):
-            return [await consumer.getone() for _ in range(count)]
+            return [await consumer.getone() for _ in range(sum(ends.values()))]
 
 
-async def test_valid_trades_reach_kafka_and_bad_events_are_kept() -> None:
-    suffix = uuid.uuid4().hex
-    raw_topic, dlq_topic = f"test.raw.{suffix}", f"test.dlq.{suffix}"
+def saved_position(dsn: str) -> int | None:
+    with psycopg.connect(dsn) as conn:
+        row = conn.execute("SELECT last_contiguous_id FROM producer_state").fetchone()
+    return row[0] if row else None
+
+
+def gaps(dsn: str) -> list[tuple[int, int, str, str]]:
+    with psycopg.connect(dsn) as conn:
+        query = "SELECT from_id, to_id, reason, status FROM gaps ORDER BY from_id"
+        return conn.execute(query).fetchall()
+
+
+async def capture_until(
+    last_id: int, exchange: FakeExchange, dsn: str, topics: Topics
+) -> Publisher:
+    """Run the producer until its saved position reaches `last_id`, then stop it."""
+    settings = Settings.from_env({"KAFKA_BOOTSTRAP": BOOTSTRAP, "POSTGRES_DSN": dsn})
     stop = asyncio.Event()
-    connections = 0
-
-    async def exchange(connection: ServerConnection) -> None:
-        """Drop the first connection, then finish on the second."""
-        nonlocal connections
-        connections += 1
-        if connections == 1:
-            for agg_id in range(1, 51):
-                await connection.send(event(agg_id))
-            return
-        await connection.send(BAD_EVENT)
-        for agg_id in range(51, 101):
-            await connection.send(event(agg_id))
-        await asyncio.sleep(0.5)
+    async with exchange.serving(), asyncio.timeout(30):
+        url = exchange.url
+        endpoints = Endpoints(f"ws://{url}", f"http://{url}", *topics)
+        producer = asyncio.create_task(run(settings, stop, endpoints))
+        while (  # noqa: ASYNC110 - the change happens in PostgreSQL
+            not producer.done() and await asyncio.to_thread(saved_position, dsn) != last_id
+        ):
+            await asyncio.sleep(0.1)
         stop.set()
-        await connection.wait_closed()
+        return await producer
 
-    admin = AIOKafkaAdminClient(bootstrap_servers=BOOTSTRAP)
-    await admin.start()
-    try:
-        await admin.create_topics([NewTopic(raw_topic, 6, 1), NewTopic(dlq_topic, 1, 1)])
-        settings = Settings.from_env({"KAFKA_BOOTSTRAP": BOOTSTRAP, "POSTGRES_DSN": "unused"})
-        async with serve(exchange, "127.0.0.1", 0) as server, asyncio.timeout(30):
-            port = server.sockets[0].getsockname()[1]
-            publisher = await run(
-                settings,
-                stop,
-                ws_base_url=f"ws://127.0.0.1:{port}",
-                raw_topic=raw_topic,
-                dlq_topic=dlq_topic,
-            )
-        assert (publisher.confirmed, publisher.rejected) == (100, 1)
 
-        trades = await read_all(raw_topic, 100)
-        assert sorted(json.loads(t.value)["agg_id"] for t in trades) == list(range(1, 101))
-        assert all(t.key == f"BTCUSDT:{json.loads(t.value)['agg_id']}".encode() for t in trades)
+async def test_disconnects_and_restarts_leave_no_missing_trades(dsn: str, topics: Topics) -> None:
+    # The feed drops after 50, loses 51-80, skips 91-95 while connected, and REST is
+    # unavailable at first.
+    exchange = FakeExchange([range(1, 51), [*range(81, 91), *range(96, 101)]], rest_failures=2)
+    await capture_until(100, exchange, dsn, topics)
+    # The producer is down for 101-120.
+    await capture_until(130, FakeExchange([range(121, 131)]), dsn, topics)
 
-        (rejected,) = await read_all(dlq_topic, 1)
-        assert rejected.value == BAD_EVENT.encode()
-        assert dict(rejected.headers) == {"reason": b"missing_field", "stage": b"producer"}
-    finally:
-        await admin.delete_topics([raw_topic, dlq_topic])
-        await admin.close()
+    trades = [json.loads(record.value) for record in await read_all(topics[0])]
+    assert sorted(t["agg_id"] for t in trades) == list(range(1, 131))
+    assert Counter(t["source"] for t in trades) == {"live": 75, "repair": 55}
+    assert gaps(dsn) == [
+        (51, 80, "disconnect", "repaired"),
+        (91, 95, "skipped", "repaired"),
+        (101, 120, "startup", "repaired"),
+    ]
+
+
+async def test_bad_event_is_kept_and_its_trade_is_refetched(dsn: str, topics: Topics) -> None:
+    bad = '{"s": "BTCUSDT", "a": 2}'
+    publisher = await capture_until(3, FakeExchange([[1, bad, 3]]), dsn, topics)
+    assert (publisher.confirmed, publisher.rejected) == (3, 1)
+
+    trades = await read_all(topics[0])
+    assert sorted(json.loads(t.value)["agg_id"] for t in trades) == [1, 2, 3]
+    assert {t.key for t in trades} == {b"BTCUSDT:1", b"BTCUSDT:2", b"BTCUSDT:3"}
+
+    (rejected,) = await read_all(topics[1])
+    assert rejected.value == bad.encode()
+    assert dict(rejected.headers) == {"reason": b"missing_field", "stage": b"producer"}

@@ -19,7 +19,7 @@ Copy-Item .env.example .env   # then set the password in both places
 docker compose --profile core up -d --build
 ```
 
-This starts Kafka and PostgreSQL, creates the topics, and begins capturing live trades.
+This starts Kafka and PostgreSQL, creates the topics and tables, and begins capturing live trades.
 
 ## See it working
 
@@ -28,7 +28,12 @@ docker compose logs -f producer   # a running count every 30 seconds
 docker compose exec kafka /opt/kafka/bin/kafka-console-consumer.sh --bootstrap-server localhost:9092 --topic trades.raw --max-messages 5
 ```
 
-Trades missed while the producer is down or disconnected are not recovered yet.
+Trades missed while the producer is down or disconnected are fetched again over REST.
+To see the saved position and every gap found so far:
+
+```powershell
+docker compose exec postgres psql -U tradeguard -c "SELECT * FROM producer_state" -c "SELECT * FROM gaps ORDER BY gap_id DESC LIMIT 10"
+```
 
 ## Checks
 

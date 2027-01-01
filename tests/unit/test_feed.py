@@ -17,8 +17,8 @@ async def read(count: int, port: int, silence_timeout: float = 5) -> list[str | 
     received: list[str | bytes] = []
     url = f"ws://127.0.0.1:{port}"
     async with aclosing(feed.live_events("BTCUSDT", url, silence_timeout)) as events:
-        async for raw, _ in events:
-            received.append(raw)
+        async for event in events:
+            received.append(event.raw)
             if len(received) == count:
                 break
     return received

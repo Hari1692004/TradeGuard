@@ -51,6 +51,7 @@ jobs:
         run: |
           docker compose --profile core build producer
           docker compose --profile core run --rm --no-deps producer --version
+          docker compose --profile core run --rm --no-deps migrate
       - name: Show service logs
         if: failure()
         run: docker compose --profile core logs

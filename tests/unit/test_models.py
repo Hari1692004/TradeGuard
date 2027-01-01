@@ -1,9 +1,10 @@
 import json
+from dataclasses import replace
 from typing import Any
 
 import pytest
 
-from tradeguard.models import InvalidTrade, parse_live_event
+from tradeguard.models import InvalidTrade, parse_live_event, parse_rest_trade
 
 # A real event from the feasibility capture.
 EVENT: dict[str, Any] = {
@@ -38,6 +39,12 @@ def test_live_event_becomes_the_documented_message() -> None:
         "source": "live",
         "received_at_us": RECEIVED_US,
     }
+
+
+def test_rest_row_differs_from_live_only_in_source() -> None:
+    row = {k: v for k, v in EVENT.items() if k not in ("e", "E", "s")}
+    live = parse_live_event(json.dumps(EVENT), RECEIVED_US)
+    assert parse_rest_trade(row, "BTCUSDT", RECEIVED_US) == replace(live, source="repair")
 
 
 @pytest.mark.parametrize(
