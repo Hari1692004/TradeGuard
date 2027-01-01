@@ -72,6 +72,29 @@ services:
       timeout: 5s
       retries: 12
 
+  producer:
+    build:
+      context: .
+      dockerfile: docker/producer/Dockerfile
+    image: tradeguard-producer
+    profiles: [core]
+    mem_limit: 256m
+    restart: unless-stopped
+    # Time to finish sending what was already received.
+    stop_grace_period: 30s
+    # The Kafka client logs every retry, so an outage would otherwise fill the disk.
+    logging:
+      options:
+        max-size: 10m
+        max-file: "3"
+    depends_on:
+      kafka-topics:
+        condition: service_completed_successfully
+    environment:
+      SYMBOLS: ${SYMBOLS:-BTCUSDT}
+      KAFKA_BOOTSTRAP: kafka:9092
+      POSTGRES_DSN: postgresql://tradeguard:${POSTGRES_PASSWORD}@postgres:5432/tradeguard
+
 volumes:
   kafka-data:
   postgres-data:
