@@ -8,7 +8,7 @@ import psycopg
 import pytest
 from aiokafka import AIOKafkaConsumer, ConsumerRecord
 
-from tests.integration.conftest import BOOTSTRAP
+from tests.conftest import BOOTSTRAP
 from tests.integration.fake_exchange import FakeExchange
 from tradeguard.config import Settings
 from tradeguard.producer.publisher import Publisher

@@ -12,7 +12,8 @@ from aiokafka.admin import AIOKafkaAdminClient, NewTopic
 from tradeguard.storage.migrate import migrate
 
 BOOTSTRAP = os.environ.get("KAFKA_TEST_BOOTSTRAP", "127.0.0.1:29092")
-ENV_FILE = Path(__file__).parents[2] / ".env"
+POSTGRES_HOST = os.environ.get("POSTGRES_TEST_HOST", "127.0.0.1")
+ENV_FILE = Path(__file__).parents[1] / ".env"
 
 
 def _postgres_password() -> str:
@@ -26,7 +27,7 @@ def _postgres_password() -> str:
 @pytest.fixture
 def dsn() -> Iterator[str]:
     """A migrated, empty database that is dropped afterwards."""
-    server = f"postgresql://tradeguard:{_postgres_password()}@127.0.0.1:5432"
+    server = f"postgresql://tradeguard:{_postgres_password()}@{POSTGRES_HOST}:5432"
     name = f"test_{uuid.uuid4().hex}"
     with psycopg.connect(f"{server}/tradeguard", autocommit=True) as admin:
         admin.execute(f'CREATE DATABASE "{name}"')
