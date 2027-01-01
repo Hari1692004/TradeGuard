@@ -109,6 +109,48 @@ services:
       KAFKA_BOOTSTRAP: kafka:9092
       POSTGRES_DSN: *postgres-dsn
 
+  stream:
+    image: tradeguard-stream
+    build: &stream-build
+      context: .
+      dockerfile: docker/stream/Dockerfile
+      target: stream
+    profiles: [stream]
+    mem_limit: 3g
+    restart: unless-stopped
+    stop_grace_period: 30s
+    logging:
+      options:
+        max-size: 10m
+        max-file: "3"
+    depends_on:
+      kafka-topics:
+        condition: service_completed_successfully
+      migrate:
+        condition: service_completed_successfully
+    environment:
+      KAFKA_BOOTSTRAP: kafka:9092
+      POSTGRES_DSN: *postgres-dsn
+      TRIGGER_SECONDS: ${TRIGGER_SECONDS:-5}
+      MAX_OFFSETS_PER_TRIGGER: ${MAX_OFFSETS_PER_TRIGGER:-50000}
+    volumes:
+      - lakehouse-data:/data
+
+  # Spark needs Java, so its tests run in a container: see README.md.
+  stream-test:
+    image: tradeguard-stream-test
+    build:
+      <<: *stream-build
+      target: test
+    profiles: [test]
+    mem_limit: 2g
+    environment:
+      KAFKA_TEST_BOOTSTRAP: kafka:9092
+      POSTGRES_TEST_HOST: postgres
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+
 volumes:
   kafka-data:
   postgres-data:
+  # The ledger and Spark's checkpoint. They belong together, so they share a volume.
+  lakehouse-data:
