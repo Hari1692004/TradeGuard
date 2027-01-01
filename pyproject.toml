@@ -7,7 +7,7 @@ name = "tradeguard"
 version = "0.1.0"
 description = "Captures a live trade feed exactly once and reconciles it with the exchange's daily files"
 requires-python = ">=3.11"
-dependencies = ["aiokafka==0.15.0"]
+dependencies = ["aiokafka==0.15.0", "websockets==17.4"]
 
 [project.optional-dependencies]
 dev = [
