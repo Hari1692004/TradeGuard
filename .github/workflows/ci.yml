@@ -47,6 +47,10 @@ jobs:
           docker compose --profile core up -d --wait kafka postgres
           docker compose --profile core run --rm kafka-topics
       - run: pytest -m integration
+      - name: Build the producer image
+        run: |
+          docker compose --profile core build producer
+          docker compose --profile core run --rm --no-deps producer --version
       - name: Show service logs
         if: failure()
         run: docker compose --profile core logs

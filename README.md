@@ -16,9 +16,19 @@ python -m venv .venv
 pip install -e ".[dev]"
 Copy-Item .env.example .env   # then set the password in both places
 
-docker compose --profile core up -d --wait kafka postgres
-docker compose --profile core run --rm kafka-topics
+docker compose --profile core up -d --build
 ```
+
+This starts Kafka and PostgreSQL, creates the topics, and begins capturing live trades.
+
+## See it working
+
+```powershell
+docker compose logs -f producer   # a running count every 30 seconds
+docker compose exec kafka /opt/kafka/bin/kafka-console-consumer.sh --bootstrap-server localhost:9092 --topic trades.raw --max-messages 5
+```
+
+Trades missed while the producer is down or disconnected are not recovered yet.
 
 ## Checks
 

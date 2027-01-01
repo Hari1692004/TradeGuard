@@ -1,0 +1,5 @@
+# Only what the images need is sent to Docker, so secrets and notes cannot leak in.
+*
+!pyproject.toml
+!src
+**/__pycache__
