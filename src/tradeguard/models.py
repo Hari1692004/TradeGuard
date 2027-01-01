@@ -54,9 +54,19 @@ def parse_live_event(raw: str | bytes, received_at_us: int) -> Trade:
         raise InvalidTrade("invalid_json", str(error)) from None
     if not isinstance(event, dict):
         raise InvalidTrade("invalid_json", "not a JSON object")
+    return _build_trade(event, _field(event, "s", str), "live", received_at_us)
 
+
+def parse_rest_trade(row: Mapping[str, Any], symbol: str, received_at_us: int) -> Trade:
+    """Turn one REST row into a valid Trade. REST rows do not name their symbol."""
+    return _build_trade(row, symbol, "repair", received_at_us)
+
+
+def _build_trade(
+    event: Mapping[str, Any], symbol: str, source: Source, received_at_us: int
+) -> Trade:
     trade = Trade(
-        symbol=_field(event, "s", str),
+        symbol=symbol,
         agg_id=_field(event, "a", int),
         price=_field(event, "p", str),
         quantity=_field(event, "q", str),
@@ -64,7 +74,7 @@ def parse_live_event(raw: str | bytes, received_at_us: int) -> Trade:
         last_trade_id=_field(event, "l", int),
         trade_time_ms=_field(event, "T", int),
         is_buyer_maker=_field(event, "m", bool),
-        source="live",
+        source=source,
         received_at_us=received_at_us,
     )
     _validate(trade)
