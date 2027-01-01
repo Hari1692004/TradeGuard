@@ -29,8 +29,8 @@ The project uses **aggregate trades**. One aggregate trade combines fills from t
 | Source | Used for | Address |
 |---|---|---|
 | Live WebSocket | Main input | `wss://data-stream.binance.vision/ws/btcusdt@aggTrade` |
-| REST | Filling gaps | `https://data-api.binance.vision/api/v3/aggTrades?symbol=BTCUSDT&fromId={id}&limit=1000` **[confirm]** |
-| Daily file | Official record | `https://data.binance.vision/data/spot/daily/aggTrades/BTCUSDT/BTCUSDT-aggTrades-{YYYY-MM-DD}.zip` **[confirm]** |
+| REST | Filling gaps | `https://data-api.binance.vision/api/v3/aggTrades?symbol=BTCUSDT&fromId={id}&limit=1000` |
+| Daily file | Official record | `https://data.binance.vision/data/spot/daily/aggTrades/BTCUSDT/BTCUSDT-aggTrades-{YYYY-MM-DD}.zip` |
 
 Start with BTCUSDT. Add ETHUSDT once the pipeline works.
 
@@ -49,12 +49,10 @@ If the producer goes down, Kafka cannot replay trades it never received. They mu
 | trade_time | `T` | 6 |
 | is_buyer_maker | `m` | 7 |
 
-**[confirm]** the file's column order on a real file.
-
 ### Known traps
-- **Time units:** daily files have used microseconds since 1 January 2025. The live feed appears to use milliseconds. Convert both to UTC and compare to the millisecond.
+- **Time units:** daily files have used microseconds since 1 January 2025. The live feed and REST use milliseconds. Convert both to UTC and compare to the millisecond.
 - **Decimals:** prices arrive as text. Use `DECIMAL(20,8)`, never floating point.
-- **Day boundaries:** daily files are expected to follow UTC days **[confirm]**. India is 5 hours 30 minutes ahead, so never split days by local time.
+- **Day boundaries:** daily files follow UTC days. India is 5 hours 30 minutes ahead, so never split days by local time.
 - **Connection limit:** Binance is known to close a WebSocket connection after 24 hours **[confirm]**. Treat reconnecting as normal, not as an error.
 - **Availability:** each daily file is published the following day, with a `.CHECKSUM` file beside it.
 
@@ -112,6 +110,8 @@ WHEN NOT MATCHED THEN INSERT *
 
 ### 4.3 Nothing disappears quietly
 For every batch: `read = inserted + duplicate + rejected`. If this doesn't hold, the batch fails. Rejected messages go to `trades.dlq` with a reason.
+
+The producer applies the same rules first. An event it can't turn into a valid trade goes to `trades.dlq` unchanged, with the reason in a `reason` header.
 
 ### 4.4 What each failure does
 | Failure | What happens | Why it is safe |
@@ -181,8 +181,8 @@ One row per aggregate trade. Partitioned by `trade_date` (UTC).
 | Reason | Rule |
 |---|---|
 | invalid_json | Must parse |
-| missing_field | Every required field is present |
-| invalid_price / invalid_quantity | Greater than zero |
+| missing_field | Every required field is present, with the right type |
+| invalid_price / invalid_quantity | Greater than zero, and fits DECIMAL(20,8) |
 | invalid_id_range | first_trade_id is not above last_trade_id |
 | invalid_time | Not more than 5 minutes in the future |
 
