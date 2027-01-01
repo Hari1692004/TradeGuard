@@ -72,11 +72,23 @@ services:
       timeout: 5s
       retries: 12
 
-  producer:
-    build:
+  migrate:
+    image: tradeguard-producer
+    build: &producer-build
       context: .
       dockerfile: docker/producer/Dockerfile
+    profiles: [core]
+    mem_limit: 128m
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      POSTGRES_DSN: &postgres-dsn postgresql://tradeguard:${POSTGRES_PASSWORD}@postgres:5432/tradeguard
+    command: [migrate]
+
+  producer:
     image: tradeguard-producer
+    build: *producer-build
     profiles: [core]
     mem_limit: 256m
     restart: unless-stopped
@@ -90,10 +102,12 @@ services:
     depends_on:
       kafka-topics:
         condition: service_completed_successfully
+      migrate:
+        condition: service_completed_successfully
     environment:
       SYMBOLS: ${SYMBOLS:-BTCUSDT}
       KAFKA_BOOTSTRAP: kafka:9092
-      POSTGRES_DSN: postgresql://tradeguard:${POSTGRES_PASSWORD}@postgres:5432/tradeguard
+      POSTGRES_DSN: *postgres-dsn
 
 volumes:
   kafka-data:
