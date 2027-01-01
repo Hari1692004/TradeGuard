@@ -89,7 +89,11 @@ If the producer goes down, Kafka cannot replay trades it never received. They mu
 - The producer uses `acks=all` and idempotent sending.
 - It saves `last_contiguous_id` per symbol to PostgreSQL. This is the highest ID for which every earlier trade is confirmed by Kafka. It is saved only **after** that confirmation.
 - On start or reconnect, it compares the first live ID with `last_contiguous_id + 1`. If they differ, it fetches the missing range by REST before moving the saved ID forward.
-- While live, any jump in IDs triggers the same repair.
+- While live, any jump in IDs triggers the same repair. Live trades keep flowing during it.
+- The saved ID is written about once a second. If it is a little old after a crash, some trades are sent again, which is harmless.
+- A repair is retried until it succeeds. The gap stays `open`, and the saved ID stays behind it, until Kafka has every missing trade.
+- If REST returns an invalid trade, it goes to `trades.dlq` and its ID counts as handled, because there is nowhere else to get it.
+- The very first run has no saved ID, so the ledger starts at the first live trade.
 - Kafka keeps messages for 7 days, so Spark can be down for a while without losing anything.
 
 ### 4.2 No duplicate trades
@@ -172,7 +176,7 @@ One row per aggregate trade. Partitioned by `trade_date` (UTC).
 | Table | One row is | Main columns |
 |---|---|---|
 | producer_state | a symbol | last_contiguous_id, updated_at |
-| gaps | a missing ID range | symbol, from_id, to_id, reason, status, detected_at, repaired_at |
+| gaps | a missing ID range | symbol, from_id, to_id, reason (`startup`, `disconnect`, `skipped`), status, detected_at, repaired_at |
 | batches | a Spark batch | run_id, batch_id, read, inserted, duplicate, rejected, committed_at |
 | recon_daily | a symbol and day | official, matched, missing, extra, mismatched, match_rate_pct, full_day |
 | recon_exceptions | a trade that didn't match | symbol, trade_date, agg_id, type, details |
@@ -290,6 +294,7 @@ TradeGuard/
 ### Commands
 | Command | Does |
 |---|---|
+| `tradeguard migrate` | Create or update the PostgreSQL tables |
 | `tradeguard produce` | Start live capture |
 | `tradeguard stream` | Start the Spark job |
 | `tradeguard reconcile --date 2027-01-02` | Compare one day |
