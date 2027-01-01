@@ -7,7 +7,12 @@ name = "tradeguard"
 version = "0.1.0"
 description = "Captures a live trade feed exactly once and reconciles it with the exchange's daily files"
 requires-python = ">=3.11"
-dependencies = ["aiokafka==0.15.0", "websockets==17.4"]
+dependencies = [
+    "aiokafka==0.15.0",
+    "httpx==0.29.0",
+    "psycopg[binary]==3.3.11",
+    "websockets==17.4",
+]
 
 [project.optional-dependencies]
 dev = [
@@ -40,6 +45,7 @@ ignore_missing_imports = true
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+pythonpath = ["."]
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
 addopts = "--strict-markers"
